@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"strconv"
 
 	"gitea.dev/models/db"
 	user_model "gitea.dev/models/user"
@@ -177,6 +178,26 @@ func WatchRepoAuto(ctx context.Context, doer *user_model.User, repo *Repository,
 	return watchRepoByMode(ctx, watch, WatchModeNormal)
 }
 
+func watchParticipationSettingKey(repoID int64) string {
+	return user_model.SettingsKeyWatchModeParticipatePrefix + strconv.FormatInt(repoID, 10)
+}
+
+func setExplicitWatchParticipation(ctx context.Context, userID, repoID int64, explicit bool) error {
+	key := watchParticipationSettingKey(repoID)
+	if !explicit {
+		return user_model.DeleteUserSetting(ctx, userID, key)
+	}
+	return user_model.SetUserSetting(ctx, userID, key, "true")
+}
+
+func hasExplicitWatchParticipation(ctx context.Context, userID, repoID int64) (bool, error) {
+	value, err := user_model.GetUserSetting(ctx, userID, watchParticipationSettingKey(repoID))
+	if err != nil {
+		return false, err
+	}
+	return value != "", nil
+}
+
 type WatchOptions struct {
 	Mode WatchMode
 
@@ -194,6 +215,9 @@ func WatchRepoWithOptions(ctx context.Context, doer *user_model.User, repo *Repo
 		}
 		err = watchRepoByMode(ctx, watch, opts.Mode)
 		if err != nil {
+			return err
+		}
+		if err = setExplicitWatchParticipation(ctx, doer.ID, repo.ID, opts.Mode == WatchModeNone); err != nil {
 			return err
 		}
 		if opts.Mode == WatchModeNormal || opts.Mode == WatchModeCustom {

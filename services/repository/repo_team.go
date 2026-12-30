@@ -14,7 +14,7 @@ import (
 	"gitea.dev/models/organization"
 	access_model "gitea.dev/models/perm/access"
 	repo_model "gitea.dev/models/repo"
-	"gitea.dev/modules/setting"
+	user_model "gitea.dev/models/user"
 	"gitea.dev/services/audit"
 )
 
@@ -37,7 +37,36 @@ func TeamAddRepository(ctx context.Context, t *organization.Team, repo *repo_mod
 	return nil
 }
 
-func addRepositoryToTeam(ctx context.Context, t *organization.Team, repo *repo_model.Repository) (err error) {
+func teamAutoWatchers(ctx context.Context, t *organization.Team) ([]*user_model.User, error) {
+	if err := t.LoadMembers(ctx); err != nil {
+		return nil, fmt.Errorf("LoadMembers: %w", err)
+	}
+	userIDs := make([]int64, len(t.Members))
+	for i, member := range t.Members {
+		userIDs[i] = member.ID
+	}
+	preferences, err := repo_model.ResolveWatchModePreferencesForUsers(ctx, userIDs, t.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("ResolveWatchModePreferencesForUsers: %w", err)
+	}
+	watchers := make([]*user_model.User, 0, len(t.Members))
+	for _, member := range t.Members {
+		if preferences[member.ID] == repo_model.WatchPreferenceAll {
+			watchers = append(watchers, member)
+		}
+	}
+	return watchers, nil
+}
+
+func addRepositoryToTeam(ctx context.Context, t *organization.Team, repo *repo_model.Repository) error {
+	watchers, err := teamAutoWatchers(ctx, t)
+	if err != nil {
+		return err
+	}
+	return addRepositoryToTeamWithWatchers(ctx, t, repo, watchers)
+}
+
+func addRepositoryToTeamWithWatchers(ctx context.Context, t *organization.Team, repo *repo_model.Repository, watchers []*user_model.User) (err error) {
 	if err = organization.AddTeamRepo(ctx, t.OrgID, t.ID, repo.ID); err != nil {
 		return err
 	}
@@ -52,18 +81,11 @@ func addRepositoryToTeam(ctx context.Context, t *organization.Team, repo *repo_m
 		return fmt.Errorf("recalculateAccesses: %w", err)
 	}
 
-	// Make all team members watch this repo if enabled in global settings
-	if setting.Service.AutoWatchNewRepos {
-		if err = t.LoadMembers(ctx); err != nil {
-			return fmt.Errorf("getMembers: %w", err)
-		}
-		for _, u := range t.Members {
-			if err = repo_model.WatchRepoAuto(ctx, u, repo, true); err != nil {
-				return fmt.Errorf("watchRepo: %w", err)
-			}
+	for _, member := range watchers {
+		if err := repo_model.WatchRepoForNewAccess(ctx, member, repo, true); err != nil {
+			return fmt.Errorf("WatchRepoForNewAccess: %w", err)
 		}
 	}
-
 	return nil
 }
 
@@ -76,10 +98,14 @@ func AddAllRepositoriesToTeam(ctx context.Context, t *organization.Team) error {
 		if err != nil {
 			return fmt.Errorf("get org repos: %w", err)
 		}
+		watchers, err := teamAutoWatchers(ctx, t)
+		if err != nil {
+			return err
+		}
 
 		for _, repo := range orgRepos {
 			if !organization.HasTeamRepo(ctx, t.OrgID, t.ID, repo.ID) {
-				if err := addRepositoryToTeam(ctx, t, repo); err != nil {
+				if err := addRepositoryToTeamWithWatchers(ctx, t, repo, watchers); err != nil {
 					return fmt.Errorf("AddRepository: %w", err)
 				}
 				added = append(added, repo)

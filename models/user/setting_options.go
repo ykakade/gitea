@@ -28,6 +28,10 @@ const (
 	SettingEmailNotificationGiteaActionsFailureOnly = "failure-only" // Default for actions email preference
 	SettingEmailNotificationGiteaActionsDisabled    = "disabled"
 
+	SettingsKeyWatchMode                  = "watch.default_mode"
+	SettingsKeyWatchModeOrgPrefix         = "watch.org_mode."
+	SettingsKeyWatchModeParticipatePrefix = "watch.participate_repo."
+
 	SettingsKeyManagedSSHKey = "managed_ssh.key"
 
 	SettingsKeyActionsConfig = "actions.config"

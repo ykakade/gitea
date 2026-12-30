@@ -19,7 +19,6 @@ import (
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/graceful"
 	"gitea.dev/modules/log"
-	"gitea.dev/modules/setting"
 	"gitea.dev/modules/util"
 	"gitea.dev/services/audit"
 	repo_service "gitea.dev/services/repository"
@@ -269,9 +268,14 @@ func AddTeamMember(ctx context.Context, team *organization.Team, user *user_mode
 
 	recordTeamMemberAudit(ctx, audit_model.OrganizationTeamMemberAdd, team, user)
 
+	watchPreference, err := repo_model.ResolveWatchModePreference(ctx, user.ID, team.OrgID)
+	if err != nil {
+		return fmt.Errorf("ResolveWatchModePreference: %w", err)
+	}
+
 	// this behaviour may spend much time so run it in a goroutine
 	// FIXME: Update watch repos batchly
-	if setting.Service.AutoWatchNewRepos {
+	if watchPreference == repo_model.WatchPreferenceAll {
 		// Get team and its repositories.
 		repos, err := repo_model.GetTeamRepositories(ctx, &repo_model.SearchTeamRepoOptions{
 			TeamID: team.ID,
@@ -282,7 +286,7 @@ func AddTeamMember(ctx context.Context, team *organization.Team, user *user_mode
 
 		go func(repos []*repo_model.Repository) {
 			for _, repo := range repos {
-				if err = repo_model.WatchRepoAuto(graceful.GetManager().ShutdownContext(), user, repo, true); err != nil {
+				if err := repo_model.WatchRepoForNewAccess(graceful.GetManager().ShutdownContext(), user, repo, true); err != nil {
 					log.Error("watch repo failed: %v", err)
 				}
 			}

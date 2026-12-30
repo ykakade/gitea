@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	issues_model "gitea.dev/models/issues"
 	"gitea.dev/models/organization"
@@ -15,11 +16,14 @@ import (
 	repo_model "gitea.dev/models/repo"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/setting"
 	"gitea.dev/modules/structs"
+	"gitea.dev/modules/test"
 	"gitea.dev/modules/util"
 	repo_service "gitea.dev/services/repository"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTeam_AddMember(t *testing.T) {
@@ -93,6 +97,25 @@ func TestRemoveTeamMemberRemovesSubscriptionsAndStopwatches(t *testing.T) {
 	hasStopwatch, _, _, err := issues_model.HasUserStopwatch(ctx, user.ID)
 	assert.NoError(t, err)
 	assert.False(t, hasStopwatch)
+}
+
+func TestAddTeamMemberWatchModePreference(t *testing.T) {
+	assert.NoError(t, unittest.PrepareTestDatabase())
+	defer test.MockVariableValue(&setting.Service.AutoWatchNewRepos, false)()
+	ctx := t.Context()
+	team := unittest.AssertExistsAndLoadBean(t, &organization.Team{ID: 2})
+	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 5})
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 3})
+	unittest.AssertNotExistsBean(t, &repo_model.Watch{UserID: user.ID, RepoID: repo.ID})
+
+	require.NoError(t, repo_model.SetUserWatchModePreference(ctx, user.ID, repo_model.WatchPreferenceParticipate))
+	require.NoError(t, repo_model.SetUserOrgWatchModePreference(ctx, user.ID, team.OrgID, repo_model.WatchPreferenceAll))
+	require.NoError(t, AddTeamMember(ctx, team, user))
+
+	require.Eventually(t, func() bool {
+		watch, err := repo_model.GetWatch(ctx, user.ID, repo.ID)
+		return err == nil && watch.Mode == repo_model.WatchModeNormal && watch.IsWatchingAll()
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestNewTeam(t *testing.T) {

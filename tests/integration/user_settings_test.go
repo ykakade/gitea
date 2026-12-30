@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	auth_model "gitea.dev/models/auth"
+	repo_model "gitea.dev/models/repo"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/cache"
@@ -22,6 +23,7 @@ import (
 	"gitea.dev/tests"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUserSettings(t *testing.T) {
@@ -37,6 +39,7 @@ func TestUserSettings(t *testing.T) {
 	t.Run("Security", testUserSettingsSecurity)
 	t.Run("Applications", testUserSettingsApplications)
 	t.Run("Keys", testUserSettingsKeys)
+	t.Run("NotificationsWatchMode", testUserSettingsNotificationsWatchMode)
 	t.Run("Secrets", testUserSettingsSecrets)
 	t.Run("RenameInvalidUsername", testRenameInvalidUsername)
 	t.Run("RenameReservedUsername", testRenameReservedUsername)
@@ -442,6 +445,71 @@ func testUserSettingsKeys(t *testing.T) {
 		req := NewRequest(t, "GET", "/user/settings/keys")
 		_ = session.MakeRequest(t, req, http.StatusNotFound)
 	})
+}
+
+func testUserSettingsNotificationsWatchMode(t *testing.T) {
+	ctx := t.Context()
+	session := loginUser(t, "user2")
+
+	req := NewRequest(t, "GET", "/user/settings/notifications")
+	resp := session.MakeRequest(t, req, http.StatusOK)
+	doc := NewHTMLParser(t, resp.Body)
+	assert.Contains(t, doc.Find("body").Text(), "Default repository watch mode")
+	assert.Contains(t, doc.Find("body").Text(), "Organization overrides")
+	AssertHTMLElement(t, doc, "form[action='/user/settings/notifications/watch'] select[name='preference'] option[value='participate']", true)
+	AssertHTMLElement(t, doc, "form[action='/user/settings/notifications/watch/org'] input[name='org_id'][value='3']", true)
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch", map[string]string{"preference": "all"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	preference, err := repo_model.GetUserWatchModePreference(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceAll, preference)
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch/org", map[string]string{"org_id": "3", "preference": "all"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	orgPreference, err := repo_model.GetUserOrgWatchModePreference(ctx, 2, 3)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceAll, orgPreference)
+
+	resp = session.MakeRequest(t, NewRequest(t, "GET", "/user/settings/notifications"), http.StatusOK)
+	doc = NewHTMLParser(t, resp.Body)
+	assert.Equal(t, 2, doc.Find("select[name='preference'] option[value='all'][selected]").Length())
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch", map[string]string{"preference": "invalid"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	assert.Contains(t, session.GetCookieFlashMessage().ErrorMsg, "Invalid data")
+	preference, err = repo_model.GetUserWatchModePreference(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceAll, preference)
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch/org", map[string]string{"org_id": "6", "preference": "all"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	assert.NotEmpty(t, session.GetCookieFlashMessage().ErrorMsg)
+	foreignSetting, err := user_model.GetSettingNoCache(ctx, 2, user_model.SettingsKeyWatchModeOrgPrefix+"6")
+	assert.Error(t, err)
+	assert.Nil(t, foreignSetting)
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch/org", map[string]string{"org_id": "3", "preference": "inherit"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	orgPreference, err = repo_model.GetUserOrgWatchModePreference(ctx, 2, 3)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceInherit, orgPreference)
+	preference, err = repo_model.GetUserWatchModePreference(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceAll, preference)
+
+	req = NewRequestWithValues(t, "POST", "/user/settings/notifications/watch", map[string]string{"preference": "inherit"})
+	session.MakeRequest(t, req, http.StatusSeeOther)
+	preference, err = repo_model.GetUserWatchModePreference(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchPreferenceInherit, preference)
+
+	// watch defaults remain available when email notifications are disabled
+	defer test.MockVariableValue(&setting.Service.EnableNotifyMail, false)()
+	resp = session.MakeRequest(t, NewRequest(t, "GET", "/user/settings/notifications"), http.StatusOK)
+	doc = NewHTMLParser(t, resp.Body)
+	AssertHTMLElement(t, doc, "form[action='/user/settings/notifications/watch']", true)
+	AssertHTMLElement(t, doc, "form[action='/user/settings/notifications/email']", false)
 }
 
 func testUserSettingsSecrets(t *testing.T) {

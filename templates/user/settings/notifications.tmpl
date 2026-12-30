@@ -1,6 +1,63 @@
 {{template "user/settings/layout_head" (dict "pageClass" "user settings")}}
 	<div class="user-setting-content">
 		<h4 class="ui top attached header">
+			{{ctx.Locale.Tr "settings.watch_mode"}}
+		</h4>
+		<div class="ui attached segment">
+			<div class="ui list flex-items-block">
+				<div class="item">
+					<form class="ui form tw-w-full" action="{{AppSubUrl}}/user/settings/notifications/watch" method="post">
+						<div class="field">
+							<label>{{ctx.Locale.Tr "settings.watch_mode.personal"}}</label>
+							<div class="tw-mb-2 tw-text-text-light-2">{{ctx.Locale.Tr "settings.watch_mode.desc"}}</div>
+							<select class="ui selection dropdown" name="preference">
+								<option value="inherit" {{if eq .WatchModePreference "inherit"}}selected{{end}}>{{ctx.Locale.Tr "settings.watch_mode.inherit_instance"}}</option>
+								<option value="participate" {{if eq .WatchModePreference "participate"}}selected{{end}}>{{ctx.Locale.Tr "repo.watch.mode.participating"}}</option>
+								<option value="all" {{if eq .WatchModePreference "all"}}selected{{end}}>{{ctx.Locale.Tr "repo.watch.mode.all"}}</option>
+							</select>
+						</div>
+						<div class="field">
+							<button type="submit" class="ui primary button">{{ctx.Locale.Tr "settings.watch_mode.save"}}</button>
+						</div>
+					</form>
+				</div>
+			</div>
+		</div>
+
+		<h4 class="ui top attached header">
+			{{ctx.Locale.Tr "settings.watch_mode.org_overrides"}}
+		</h4>
+		<div class="ui attached segment">
+			<div class="tw-mb-2 tw-text-text-light-2">{{ctx.Locale.Tr "settings.watch_mode.org_overrides_desc"}}</div>
+			{{if .Organizations}}
+			<div class="ui list flex-items-block">
+				{{range .Organizations}}
+				{{$preference := index $.OrgWatchModePreferences .ID}}
+				<div class="item">
+					<form class="ui form tw-w-full" action="{{AppSubUrl}}/user/settings/notifications/watch/org" method="post">
+						<input type="hidden" name="org_id" value="{{.ID}}">
+						<div class="field">
+							<label>{{.DisplayName}}</label>
+							<select class="ui selection dropdown" name="preference">
+								<option value="inherit" {{if eq $preference "inherit"}}selected{{end}}>{{ctx.Locale.Tr "settings.watch_mode.inherit_personal"}}</option>
+								<option value="participate" {{if eq $preference "participate"}}selected{{end}}>{{ctx.Locale.Tr "repo.watch.mode.participating"}}</option>
+								<option value="all" {{if eq $preference "all"}}selected{{end}}>{{ctx.Locale.Tr "repo.watch.mode.all"}}</option>
+							</select>
+						</div>
+						<div class="field">
+							<button type="submit" class="ui primary button">{{ctx.Locale.Tr "settings.watch_mode.save"}}</button>
+						</div>
+					</form>
+				</div>
+				{{end}}
+			</div>
+			{{else}}
+			<div>{{ctx.Locale.Tr "settings.orgs_none"}}</div>
+			{{end}}
+		</div>
+
+		{{if .EnableNotifyMail}}
+		<h4 class="ui top attached header">
 			{{ctx.Locale.Tr "notifications"}}
 		</h4>
 		<div class="ui attached segment">
@@ -28,8 +85,9 @@
 				</div>
 			</div>
 		</div>
+		{{end}}
 
-		{{if .EnableActions}}
+		{{if and .EnableNotifyMail .EnableActions}}
 		<h4 class="ui top attached header">
 			{{ctx.Locale.Tr "actions.actions"}}
 		</h4>

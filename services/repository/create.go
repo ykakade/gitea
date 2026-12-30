@@ -407,10 +407,16 @@ func createRepositoryInDB(ctx context.Context, doer, u *user_model.User, repo *r
 		return fmt.Errorf("RecalculateAccesses: %w", err)
 	}
 
-	if setting.Service.AutoWatchNewRepos {
-		if err = repo_model.WatchRepoAuto(ctx, doer, repo, true); err != nil {
-			return fmt.Errorf("WatchRepo: %w", err)
-		}
+	orgID := int64(0)
+	if u.IsOrganization() {
+		orgID = u.ID
+	}
+	watchPreference, err := repo_model.ResolveWatchModePreference(ctx, doer.ID, orgID)
+	if err != nil {
+		return fmt.Errorf("ResolveWatchModePreference: %w", err)
+	}
+	if err = repo_model.WatchRepoForNewAccess(ctx, doer, repo, watchPreference == repo_model.WatchPreferenceAll); err != nil {
+		return fmt.Errorf("WatchRepoForNewAccess: %w", err)
 	}
 
 	if err = webhook.CopyDefaultWebhooksToRepo(ctx, repo.ID); err != nil {

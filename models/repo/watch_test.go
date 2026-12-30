@@ -183,6 +183,33 @@ func TestWatchOptions(t *testing.T) {
 	assert.True(t, watch.IsWatchingAll())
 }
 
+func TestWatchExplicitParticipate(t *testing.T) {
+	assert.NoError(t, unittest.PrepareTestDatabase())
+	ctx := t.Context()
+	repo := unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: 3})
+	user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 4})
+	prevCount := repo.NumWatches
+
+	require.NoError(t, repo_model.WatchRepoWithOptions(ctx, user, repo, repo_model.WatchOptions{Mode: repo_model.WatchModeNone}))
+	unittest.AssertNotExistsBean(t, &repo_model.Watch{UserID: user.ID, RepoID: repo.ID})
+
+	require.NoError(t, repo_model.WatchRepoForNewAccess(ctx, user, repo, true))
+	unittest.AssertNotExistsBean(t, &repo_model.Watch{UserID: user.ID, RepoID: repo.ID})
+	repo = unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: repo.ID})
+	assert.Equal(t, prevCount, repo.NumWatches)
+
+	// another explicit choice clears the participation marker
+	require.NoError(t, repo_model.WatchRepoWithOptions(ctx, user, repo, repo_model.WatchOptions{Mode: repo_model.WatchModeCustom, WatchIssues: true}))
+	require.NoError(t, repo_model.WatchRepoAuto(ctx, user, repo, false))
+	require.NoError(t, repo_model.WatchRepoForNewAccess(ctx, user, repo, true))
+	watch, err := repo_model.GetWatch(ctx, user.ID, repo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, repo_model.WatchModeNormal, watch.Mode)
+	assert.True(t, watch.IsWatchingAll())
+	repo = unittest.AssertExistsAndLoadBean(t, &repo_model.Repository{ID: repo.ID})
+	assert.Equal(t, prevCount+1, repo.NumWatches)
+}
+
 func TestWatchSelectedMode(t *testing.T) {
 	// a user without a watch row gets the dummy record, whose flags are the column defaults
 	assert.Equal(t, "participate", (&repo_model.Watch{Mode: repo_model.WatchModeNone, IncludePullRequests: true, IncludeIssues: true, IncludeReleases: true}).SelectedMode())

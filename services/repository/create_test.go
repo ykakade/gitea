@@ -13,8 +13,11 @@ import (
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/git"
 	"gitea.dev/modules/git/gitrepo"
+	"gitea.dev/modules/setting"
+	"gitea.dev/modules/test"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCreateRepositoryDirectly(t *testing.T) {
@@ -73,5 +76,48 @@ func TestCreateRepositoryDirectly(t *testing.T) {
 		exist, err := git.IsRepositoryExist(t.Context(), testFailureRepo)
 		assert.NoError(t, err)
 		assert.False(t, exist)
+	})
+}
+
+func TestCreateRepositoryWatchModePreference(t *testing.T) {
+	t.Run("Explicit all overrides instance default off", func(t *testing.T) {
+		assert.NoError(t, unittest.PrepareTestDatabase())
+		defer test.MockVariableValue(&setting.Service.AutoWatchNewRepos, false)()
+		ctx := t.Context()
+		user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+		require.NoError(t, repo_model.SetUserWatchModePreference(ctx, user.ID, repo_model.WatchPreferenceAll))
+
+		repo, err := CreateRepositoryDirectly(ctx, user, user, CreateRepoOptions{Name: "watch-all-repo", IsMirror: true}, true)
+		require.NoError(t, err)
+		watch, err := repo_model.GetWatch(ctx, user.ID, repo.ID)
+		require.NoError(t, err)
+		assert.Equal(t, repo_model.WatchModeNormal, watch.Mode)
+		assert.True(t, watch.IsWatchingAll())
+	})
+
+	t.Run("Participating overrides instance default on", func(t *testing.T) {
+		assert.NoError(t, unittest.PrepareTestDatabase())
+		defer test.MockVariableValue(&setting.Service.AutoWatchNewRepos, true)()
+		ctx := t.Context()
+		user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+		require.NoError(t, repo_model.SetUserWatchModePreference(ctx, user.ID, repo_model.WatchPreferenceParticipate))
+
+		repo, err := CreateRepositoryDirectly(ctx, user, user, CreateRepoOptions{Name: "watch-participate-repo", IsMirror: true}, true)
+		require.NoError(t, err)
+		unittest.AssertNotExistsBean(t, &repo_model.Watch{UserID: user.ID, RepoID: repo.ID})
+	})
+
+	t.Run("No preference follows instance default", func(t *testing.T) {
+		assert.NoError(t, unittest.PrepareTestDatabase())
+		defer test.MockVariableValue(&setting.Service.AutoWatchNewRepos, true)()
+		ctx := t.Context()
+		user := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+
+		repo, err := CreateRepositoryDirectly(ctx, user, user, CreateRepoOptions{Name: "watch-default-repo", IsMirror: true}, true)
+		require.NoError(t, err)
+		watch, err := repo_model.GetWatch(ctx, user.ID, repo.ID)
+		require.NoError(t, err)
+		assert.Equal(t, repo_model.WatchModeNormal, watch.Mode)
+		assert.True(t, watch.IsWatchingAll())
 	})
 }
